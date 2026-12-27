@@ -1,0 +1,114 @@
+name: Check OKD releases
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: okd-release-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      releases: ${{ steps.releases.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find supported stable releases
+        id: releases
+        run: |
+          python3 scripts/auto-rebase/okd_releases.py --stable-only > "$RUNNER_TEMP/okd-stable.json"
+          echo "matrix=$(jq -c '[.[] | {version: .name, minor: (.name | capture("^5\\.(?<minor>[0-9]+)\\.").minor)}]' "$RUNNER_TEMP/okd-stable.json")" >> "$GITHUB_OUTPUT"
+      - name: Open upstream sync pull requests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/auto-rebase/sync_okd_upstream.sh "$RUNNER_TEMP/okd-stable.json"
+  rebase:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.check.outputs.releases) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Check out automation
+        uses: actions/checkout@v4
+        with:
+          path: control
+      - name: Check out release branch
+        uses: actions/checkout@v4
+        with:
+          ref: release-5.${{ matrix.release.minor }}
+          path: work
+          fetch-depth: 0
+      - name: Check existing release
+        id: existing
+        working-directory: work
+        env:
+          VERSION: ${{ matrix.release.version }}
+        run: |
+          ref="okd-${VERSION}"
+          refs=$(git ls-remote origin "refs/heads/${ref}" "refs/tags/${ref}")
+          branch=$(printf '%s\n' "$refs" | awk -v ref="refs/heads/${ref}" '$2 == ref { print $1 }')
+          tag=$(printf '%s\n' "$refs" | awk -v ref="refs/tags/${ref}" '$2 == ref { print $1 }')
+          if [[ -n "$branch" || -n "$tag" ]]; then
+            [[ -n "$branch" && "$branch" == "$tag" ]] || {
+              echo "Release refs are incomplete or differ: ${ref}" >&2
+              exit 1
+            }
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up Go
+        if: steps.existing.outputs.skip != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache: false
+      - name: Install rebase prerequisites
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext python3-yaml
+          curl --fail --silent --show-error --location --retry 3 \
+            https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP" oc
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$RUNNER_TEMP/yq.tar.gz" \
+            https://github.com/mikefarah/yq/releases/download/v4.44.2/yq_linux_amd64.tar.gz
+          echo "e4c2570249e3993e33ffa44e592b5eee8545bd807bfbeb596c2986d86cb6c85c  $RUNNER_TEMP/yq.tar.gz" | sha256sum --check
+          tar -xz -C "$RUNNER_TEMP" -f "$RUNNER_TEMP/yq.tar.gz" yq_linux_amd64
+          mv "$RUNNER_TEMP/yq_linux_amd64" "$RUNNER_TEMP/yq"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Match release payloads
+        if: steps.existing.outputs.skip != 'true'
+        id: payloads
+        env:
+          VERSION: ${{ matrix.release.version }}
+        run: |
+          python3 control/scripts/auto-rebase/okd_releases.py --version "$VERSION" --root work > "$RUNNER_TEMP/okd-release.json"
+          echo "amd64=$(jq -er '.[0].amd64' "$RUNNER_TEMP/okd-release.json")" >> "$GITHUB_OUTPUT"
+          echo "arm64=$(jq -er '.[0].arm64' "$RUNNER_TEMP/okd-release.json")" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Matching OKD release payloads'
+            echo '```json'
+            cat "$RUNNER_TEMP/okd-release.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rebase and publish release refs
+        if: steps.existing.outputs.skip != 'true'
+        working-directory: work
+        env:
+          VERSION: ${{ matrix.release.version }}
+          AMD64_IMAGE: ${{ steps.payloads.outputs.amd64 }}
+          ARM64_IMAGE: ${{ steps.payloads.outputs.arm64 }}
+        run: bash ../control/scripts/auto-rebase/publish_okd_rebase.sh "$VERSION" "$AMD64_IMAGE" "$ARM64_IMAGE"

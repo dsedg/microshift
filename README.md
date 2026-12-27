@@ -53,3 +53,38 @@ Community build and CI sources managed at <https://github.com/microshift-io/micr
 To get started with MicroShift, please refer to the [Getting Started](https://microshift.io/docs/getting-started/) section of the MicroShift [User Documentation](https://microshift.io/docs/user-documentation/).
 
 For information about getting in touch with the MicroShift community, check our [community page](https://microshift.io/docs/community/).
+
+## Fork disclaimer
+
+This is an independent fork, not a Red Hat, OpenShift, or OKD project. It is
+provided without support or warranty; use it at your own risk. The upstream
+documentation and system requirements above do not describe Fedora support
+provided by this fork.
+
+The weekly OKD check follows accepted `5-scos-stable` releases: all even
+minor versions and the newest odd minor version. It creates missing fork
+`release-5.x` branches from this fork's default branch and opens pull requests
+to merge upstream updates; review and merge those with a merge commit (not a
+squash or rebase) before using the branch.
+GitHub Actions must be allowed to create pull requests in repository settings.
+The check also reports source-matched ARM64 nightly payloads for stable releases.
+The ARM64 payloads are nightly builds, not stable releases. Matching checks
+the MicroShift components in the OKD release payload; separately supplied
+components such as LVMS are not checked.
+
+After the upstream sync is merged, the weekly job rebases the corresponding
+release branch and publishes a new branch and lightweight tag named
+`okd-<OKD-version>` only if the rebase succeeds. Existing refs are never moved.
+Each rebase updates the Fedora CRI-O, cri-tools and Kubernetes client package
+requirements to match the Kubernetes minor version. On Fedora, Greenboot's
+legacy helper functions use `kubectl` when `oc` is not installed; this does not
+provide the `oc` command for other uses. The [OKD releases](https://github.com/okd-project/okd/releases)
+provide separate Linux client downloads for amd64 and arm64.
+
+Copr webhook configuration is manual: create an SCM package with auto-rebuild
+enabled, then add its GitHub integration webhook with `application/json` and
+the **Branch or tag creation** event. Since tags start with `okd-` instead of
+the Copr package name, append the Copr package name to the webhook URL as
+described in the [Copr webhook documentation](https://github.com/fedora-copr/copr/blob/main/doc/user_documentation.rst#webhooks).
+An SCM source RPM build method must also be configured and verified before
+this fork can be built in Copr; the webhook alone does not provide one.

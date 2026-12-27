@@ -10,8 +10,16 @@ MICROSHIFT_GREENBOOT_FAIL_MARKER=/run/microshift-greenboot-healthcheck-failed
 
 OCCONFIG_OPT="--kubeconfig /var/lib/microshift/resources/kubeadmin/kubeconfig"
 OCGET_OPT="--no-headers"
-OCGET_CMD="oc get ${OCCONFIG_OPT}"
-OCROLLOUT_CMD="oc rollout ${OCCONFIG_OPT}"
+if command -v oc >/dev/null 2>&1; then
+    OC_CLIENT=oc
+elif command -v kubectl >/dev/null 2>&1; then
+    OC_CLIENT=kubectl
+else
+    echo "Error: neither oc nor kubectl is available for Greenboot checks" >&2
+    return 1
+fi
+OCGET_CMD="${OC_CLIENT} get ${OCCONFIG_OPT}"
+OCROLLOUT_CMD="${OC_CLIENT} rollout ${OCCONFIG_OPT}"
 
 echo "--------------------"
 echo "DEPRECATION NOTICE:"

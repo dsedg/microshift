@@ -11,6 +11,9 @@
 # golang specifics
 # Needs to match go.mod go directive
 %global golang_version 1.24
+# Kept in sync with Makefile.kube_git.var by the OKD rebase job.
+%global fedora_kubernetes_minor 34
+%global fedora_kubernetes_next %[%{fedora_kubernetes_minor} + 1]
 #debuginfo not supported with Go
 %global debug_package %{nil}
 # modifying the Go binaries breaks the DWARF debugging
@@ -43,8 +46,8 @@ Version: %{version}
 Release: %{release}%{dist}
 Summary: MicroShift service
 License: ASL 2.0
-URL: https://github.com/openshift/microshift
-Source0: https://github.com/openshift/microshift/archive/%{commit}/microshift-%{shortcommit}.tar.gz
+URL: https://github.com/dsedg/microshift
+Source0: https://github.com/dsedg/microshift/archive/%{commit}/microshift-%{shortcommit}.tar.gz
 
 ExclusiveArch: x86_64 aarch64
 
@@ -64,8 +67,15 @@ BuildRequires: systemd
 BuildRequires: golang
 # DO NOT REMOVE
 
+%if 0%{?fedora}
+Requires: cri-o1.%{fedora_kubernetes_minor} >= 1.%{fedora_kubernetes_minor}.0, cri-o1.%{fedora_kubernetes_minor} < 1.%{fedora_kubernetes_next}.0
+Requires: cri-tools1.%{fedora_kubernetes_minor} >= 1.%{fedora_kubernetes_minor}.0, cri-tools1.%{fedora_kubernetes_minor} < 1.%{fedora_kubernetes_next}.0
+Requires: kubernetes1.%{fedora_kubernetes_minor}-client
+%else
 Requires: cri-o >= 1.34.0, cri-o < 1.35.0
 Requires: cri-tools >= 1.34.0, cri-tools < 1.35.0
+Requires: openshift-clients
+%endif
 # The container networking plugins package has been removed from RHEL 10 and
 # cri-o no longer has an explicit dependency on it.
 # Ensure that the package is installed on RHEL 9 as a weak dependency, skipping
@@ -79,12 +89,11 @@ Requires: conntrack-tools
 Requires: sos
 Requires: crun
 Requires: hostname
-Requires: openshift-clients
 
 %{?systemd_requires}
 
 %description
-The microshift package provides an OpenShift Kubernetes distribution optimized for small form factor and edge computing.
+The microshift package provides this independent Kubernetes distribution for small form factor and edge computing. It is not a Red Hat, OpenShift, or OKD project and is provided without warranty.
 
 
 %package release-info
